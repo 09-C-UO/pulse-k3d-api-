@@ -1,7 +1,6 @@
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from importlib.metadata import version
 from typing import Annotated
 from uuid import UUID
 
@@ -13,7 +12,6 @@ from pulse_api.models import Target, TargetIn, WhoAmI
 
 TARGETS_KEY = "pulse:targets"
 HITS_KEY = "pulse:hits"
-VERSION = version("pulse-api")
 # Dans un pod, le hostname est le nom du pod : c'est ce qui rend le load balancing visible.
 POD_NAME = socket.gethostname()
 
@@ -28,7 +26,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.redis.aclose()
 
 
-app = FastAPI(title="Pulse API", version=VERSION, lifespan=lifespan)
+app = FastAPI(title="Pulse API", version=get_settings().version, lifespan=lifespan)
 
 
 def get_redis(request: Request) -> Redis:
@@ -42,7 +40,8 @@ RedisDep = Annotated[Redis, Depends(get_redis)]
 async def whoami(redis: RedisDep) -> WhoAmI:
     """Compteur partagé (dans Redis) + nom du pod qui répond."""
     hits = await redis.incr(HITS_KEY)
-    return WhoAmI(service=get_settings().service_name, version=VERSION, pod=POD_NAME, hits=hits)
+    settings = get_settings()
+    return WhoAmI(service=settings.service_name, version=settings.version, pod=POD_NAME, hits=hits)
 
 
 @app.get("/healthz", include_in_schema=False)
