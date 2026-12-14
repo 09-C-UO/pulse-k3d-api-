@@ -23,14 +23,8 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never 
 
-# Install third-party dependencies into /app/.venv, and nothing else.
-# - bind mounts: pyproject.toml and uv.lock are read without being copied, so this layer
-#   is rebuilt only when one of them changes. Editing src/ never triggers a reinstall.
-# - cache mount: uv's download cache survives between builds but stays out of the image.
-# - --locked: fail if uv.lock is out of sync with pyproject.toml (reproducible builds).
-# - --no-dev: skip dev tools (ruff).
-# - --no-install-project: the app itself is not installed as a package; the prod stage
-#   copies src/ on its own, in a small separate layer.
+# Installs only the locked prod dependencies into /app/.venv; the app code is copied later, in the prod stage.
+# This layer is rebuilt only when pyproject.toml or uv.lock changes, never when src/ changes.
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
