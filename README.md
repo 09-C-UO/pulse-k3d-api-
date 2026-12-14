@@ -24,22 +24,33 @@ Le [modèle C4](https://c4model.com) décrit un système en zoomant par niveaux 
 conteneurs (au sens « unité déployable », pas forcément Docker), puis les composants. Les diagrammes
 dynamiques montrent l'ordre des échanges pour un scénario donné.
 
+Les diagrammes reprennent les conventions visuelles du C4 (couleurs, type entre crochets), mais sont écrits
+en `flowchart` et `sequenceDiagram` Mermaid : contrairement au type `C4Context`, ils suivent le thème clair
+ou sombre de GitHub.
+
 ### Niveau 1 : contexte
 
 Qui utilise Pulse, et avec quoi Pulse communique.
 
 ```mermaid
-C4Context
-  title Niveau 1 : contexte du système Pulse
+flowchart TB
+  dev["<b>Développeur</b><br/>[Person]<br/>Déclare l'état voulu avec kubectl,<br/>gère les cibles avec curl"]
+  pulse["<b>Pulse</b><br/>[Software System]<br/>Enregistre des cibles et<br/>vérifie qu'elles répondent"]
+  targets["<b>Cibles surveillées</b><br/>[External System]<br/>Sites et services HTTP, TCP, DNS"]
+  notif["<b>Canaux d'alerte</b><br/>[External System]<br/>Webhook, Discord, email (étape 5)"]
 
-  Person(dev, "Développeur", "Déclare l'état voulu avec kubectl et gère les cibles avec curl")
-  System(pulse, "Pulse", "Monitoring d'uptime : enregistre des cibles et vérifie qu'elles répondent")
-  System_Ext(targets, "Cibles surveillées", "Sites et services joignables en HTTP, TCP ou DNS")
-  System_Ext(notif, "Canaux d'alerte", "Webhook, Discord, email (étape 5)")
+  dev -->|"Gère les cibles<br/>[HTTP]"| pulse
+  pulse -->|"Sonde à intervalle régulier<br/>[HTTP, TCP, DNS]"| targets
+  pulse -->|"Alerte quand une cible tombe<br/>[HTTPS]"| notif
 
-  Rel(dev, pulse, "Gère les cibles", "HTTP")
-  Rel(pulse, targets, "Sonde à intervalle régulier", "HTTP, TCP, DNS")
-  Rel(pulse, notif, "Envoie une alerte quand une cible tombe", "HTTPS")
+  classDef person fill:#08427b,stroke:#052e56,color:#fff
+  classDef system fill:#1168bd,stroke:#0b4884,color:#fff
+  classDef container fill:#438dd5,stroke:#2e6295,color:#fff
+  classDef component fill:#85bbf0,stroke:#5d82a8,color:#000
+  classDef external fill:#666,stroke:#444,color:#fff
+  class dev person
+  class pulse system
+  class targets,notif external
 ```
 
 ### Niveau 2 : conteneurs dans le cluster k3d
@@ -47,30 +58,36 @@ C4Context
 Ce qui tourne réellement sur la machine, et par où passe une requête.
 
 ```mermaid
-C4Container
-  title Niveau 2 : Pulse dans le cluster k3d
+flowchart TB
+  dev["<b>Développeur</b><br/>[Person]<br/>curl et kubectl"]
 
-  Person(dev, "Développeur", "curl et kubectl")
+  subgraph host["Machine hôte [Docker]"]
+    lb["<b>k3d-pulse-serverlb</b><br/>[Container: nginx]<br/>Hôte 8080 vers le port 80 des nœuds,<br/>port aléatoire vers l'API server 6443"]
+    subgraph cluster["Cluster k3d pulse [k3s v1.35]"]
+      subgraph kubesystem["Namespace kube-system"]
+        traefik["<b>Traefik</b><br/>[Container: Ingress controller]<br/>Choisit le Service selon<br/>l'en-tête HTTP Host"]
+        coredns["<b>CoreDNS</b><br/>[Container: DNS du cluster]<br/>Résout un nom de Service<br/>en ClusterIP"]
+      end
+      subgraph nspulse["Namespace pulse"]
+        api["<b>pulse-api</b><br/>[Container: Python 3.14, FastAPI]<br/>Deployment à N réplicas, port 8000"]
+        redis[("<b>redis</b><br/>[Container: Redis 8]<br/>1 réplica, Service ClusterIP 6379")]
+      end
+    end
+  end
 
-  Boundary(host, "Machine hôte", "Docker") {
-    Container(lb, "k3d-pulse-serverlb", "nginx", "Publie l'hôte 8080 vers le port 80 des nœuds, et un port aléatoire vers l'API server 6443")
+  dev -->|"curl pulse.localhost:8080<br/>[HTTP]"| lb
+  lb -->|"Transmet<br/>[TCP 80]"| traefik
+  traefik -->|"Service pulse-api:80<br/>[HTTP]"| api
+  api -->|"Résout redis<br/>[DNS, UDP 53]"| coredns
+  api -->|"redis://redis:6379<br/>[RESP sur TCP]"| redis
 
-    Boundary(cluster, "Cluster k3d pulse", "k3s v1.35") {
-      Container(traefik, "Traefik", "Ingress controller, kube-system", "Choisit le Service à partir de l'en-tête HTTP Host")
-      Container(coredns, "CoreDNS", "DNS du cluster, kube-system", "Résout un nom de Service en ClusterIP")
-
-      Boundary(ns, "Namespace pulse") {
-        Container(api, "pulse-api", "Python 3.14, FastAPI", "Deployment à N réplicas, port 8000")
-        ContainerDb(redis, "redis", "Redis 8", "Deployment à 1 réplica, Service ClusterIP sur 6379")
-      }
-    }
-  }
-
-  Rel(dev, lb, "curl pulse.localhost:8080", "HTTP")
-  Rel(lb, traefik, "Transmet", "TCP 80")
-  Rel(traefik, api, "Service pulse-api:80", "HTTP")
-  Rel(api, coredns, "Résout redis", "DNS, UDP 53")
-  Rel(api, redis, "redis://redis:6379", "RESP sur TCP")
+  classDef person fill:#08427b,stroke:#052e56,color:#fff
+  classDef system fill:#1168bd,stroke:#0b4884,color:#fff
+  classDef container fill:#438dd5,stroke:#2e6295,color:#fff
+  classDef component fill:#85bbf0,stroke:#5d82a8,color:#000
+  classDef external fill:#666,stroke:#444,color:#fff
+  class dev person
+  class lb,traefik,coredns,api,redis container
 ```
 
 ### Niveau 3 : les composants de Kubernetes
@@ -79,32 +96,38 @@ Ce qu'il y a dans chaque nœud. Avec k3s, tout le control plane tient dans un se
 restent les mêmes que dans un Kubernetes classique.
 
 ```mermaid
-C4Component
-  title Niveau 3 : composants de Kubernetes (k3s)
+flowchart TB
+  dev["<b>Développeur</b><br/>[Person]<br/>kubectl"]
 
-  Person(dev, "Développeur", "kubectl")
+  subgraph cp["Control plane : k3d-pulse-server-0"]
+    apiserver["<b>kube-apiserver</b><br/>[Component: API REST, TLS 6443]<br/>Seul point d'entrée : authentifie,<br/>valide et stocke les objets"]
+    store[("<b>Datastore</b><br/>[Component: SQLite via kine, ou etcd]<br/>L'état voulu de tous les objets")]
+    sched["<b>kube-scheduler</b><br/>[Component]<br/>Choisit un nœud pour chaque<br/>pod qui n'en a pas"]
+    cm["<b>kube-controller-manager</b><br/>[Component: boucles de réconciliation]<br/>Contrôleurs Deployment,<br/>ReplicaSet, EndpointSlice..."]
+  end
 
-  Container_Boundary(cp, "Control plane : k3d-pulse-server-0") {
-    Component(apiserver, "kube-apiserver", "API REST, TLS 6443", "Seul point d'entrée : authentifie, valide et stocke les objets")
-    ComponentDb(store, "Datastore", "SQLite via kine, ou etcd", "L'état voulu de tous les objets")
-    Component(sched, "kube-scheduler", "Placement", "Choisit un nœud pour chaque pod qui n'en a pas")
-    Component(cm, "kube-controller-manager", "Boucles de réconciliation", "Contrôleurs Deployment, ReplicaSet, EndpointSlice...")
-  }
+  subgraph node["Chaque nœud : server-0, agent-0, agent-1"]
+    kubelet["<b>kubelet</b><br/>[Component: agent du nœud]<br/>Fait tourner les pods<br/>assignés à son nœud"]
+    cri["<b>containerd</b><br/>[Component: runtime CRI]<br/>Stocke les images,<br/>crée les conteneurs"]
+    proxy["<b>kube-proxy</b><br/>[Component: iptables]<br/>Traduit une ClusterIP<br/>en IP de pod (DNAT)"]
+    cni["<b>Flannel</b><br/>[Component: CNI, VXLAN]<br/>Réseau des pods 10.42.0.0/16"]
+  end
 
-  Container_Boundary(node, "Chaque nœud : server-0, agent-0, agent-1") {
-    Component(kubelet, "kubelet", "Agent du nœud", "Fait tourner les pods assignés à son nœud")
-    Component(cri, "containerd", "Runtime de conteneurs (CRI)", "Stocke les images, crée les conteneurs")
-    Component(proxy, "kube-proxy", "iptables", "Traduit une ClusterIP en IP de pod (DNAT)")
-    Component(cni, "Flannel", "CNI, VXLAN", "Réseau des pods 10.42.0.0/16 entre les nœuds")
-  }
+  dev -->|"kubectl apply, get, delete<br/>[HTTPS]"| apiserver
+  apiserver -->|"Lit et écrit"| store
+  cm -->|"Observe, crée les objets manquants<br/>[watch]"| apiserver
+  sched -->|"Assigne un nœud<br/>[watch]"| apiserver
+  kubelet -->|"Reçoit ses pods, publie leur statut<br/>[watch]"| apiserver
+  proxy -->|"Suit Services et EndpointSlices<br/>[watch]"| apiserver
+  kubelet -->|"Lance les conteneurs<br/>[gRPC CRI]"| cri
 
-  Rel(dev, apiserver, "kubectl apply, get, delete", "HTTPS")
-  Rel(apiserver, store, "Lit et écrit")
-  Rel(cm, apiserver, "Observe, crée les objets manquants", "watch")
-  Rel(sched, apiserver, "Assigne un nœud", "watch")
-  Rel(kubelet, apiserver, "Reçoit ses pods, publie leur statut", "watch")
-  Rel(proxy, apiserver, "Suit Services et EndpointSlices", "watch")
-  Rel(kubelet, cri, "Lance les conteneurs", "gRPC CRI")
+  classDef person fill:#08427b,stroke:#052e56,color:#fff
+  classDef system fill:#1168bd,stroke:#0b4884,color:#fff
+  classDef container fill:#438dd5,stroke:#2e6295,color:#fff
+  classDef component fill:#85bbf0,stroke:#5d82a8,color:#000
+  classDef external fill:#666,stroke:#444,color:#fff
+  class dev person
+  class apiserver,store,sched,cm,kubelet,cri,proxy,cni component
 ```
 
 Aucun composant n'en appelle un autre directement : **tous passent par l'API server**. Chacun observe les
@@ -115,23 +138,22 @@ objets qui le concernent (un `watch`, une connexion HTTP longue durée qui pouss
 On déclare 2 objets (Deployment et Service), et les contrôleurs en créent 3 autres.
 
 ```mermaid
-C4Dynamic
-  title kubectl apply d'un Deployment et d'un Service
+sequenceDiagram
+  autonumber
+  actor Dev as Développeur
+  participant API as kube-apiserver
+  participant DC as Contrôleur Deployment
+  participant RSC as Contrôleur ReplicaSet
+  participant SCH as kube-scheduler
+  participant KL as kubelet de agent-0
+  participant ESC as Contrôleur EndpointSlice
 
-  Person(dev, "Développeur")
-  Component(apiserver, "kube-apiserver")
-  Component(dc, "Contrôleur Deployment")
-  Component(rsc, "Contrôleur ReplicaSet")
-  Component(sched, "kube-scheduler")
-  Component(kubelet, "kubelet de agent-0")
-  Component(esc, "Contrôleur EndpointSlice")
-
-  Rel(dev, apiserver, "Crée le Deployment redis et le Service redis")
-  Rel(dc, apiserver, "Voit un Deployment sans ReplicaSet : crée redis-658f76677f")
-  Rel(rsc, apiserver, "Voit 0 pod sur 1 voulu : crée redis-658f76677f-8zzmt")
-  Rel(sched, apiserver, "Voit un pod sans nœud : l'assigne à agent-0")
-  Rel(kubelet, apiserver, "Lance le conteneur, publie Running et l'IP 10.42.2.3")
-  Rel(esc, apiserver, "Pod prêt et labels compatibles : ajoute 10.42.2.3 à l'EndpointSlice")
+  Dev->>API: kubectl apply : Deployment redis et Service redis
+  DC->>API: Voit un Deployment sans ReplicaSet, crée redis-658f76677f
+  RSC->>API: Voit 0 pod sur 1 voulu, crée redis-658f76677f-8zzmt
+  SCH->>API: Voit un pod sans nœud, l'assigne à agent-0
+  KL->>API: Lance le conteneur, publie Running et l'IP 10.42.2.3
+  ESC->>API: Pod prêt et labels compatibles, ajoute 10.42.2.3 à l'EndpointSlice
 ```
 
 C'est la **boucle de réconciliation** : chaque contrôleur compare l'état voulu à l'état réel et agit pour
@@ -141,21 +163,25 @@ C'est le même principe qu'un thermostat : on règle une consigne, et il corrige
 ### Dynamique : le chemin d'une requête HTTP
 
 ```mermaid
-C4Dynamic
-  title curl http://pulse.localhost:8080/
+sequenceDiagram
+  autonumber
+  actor Curl as curl sur l'hôte
+  participant LB as k3d-pulse-serverlb
+  participant SVCLB as svclb-traefik
+  participant TR as Traefik
+  participant API as Pod pulse-api
+  participant DNS as CoreDNS
+  participant R as Pod redis
 
-  Person(dev, "curl sur l'hôte")
-  Container(lb, "k3d-pulse-serverlb", "nginx")
-  Container(svclb, "svclb-traefik", "pod sur chaque nœud")
-  Container(traefik, "Traefik", "Ingress controller")
-  Container(api, "Pod pulse-api", "10.42.x.x:8000")
-  ContainerDb(redis, "Pod redis", "10.42.2.3:6379")
-
-  Rel(dev, lb, "127.0.0.1:8080, NAT Docker vers le port 80 du LB", "TCP")
-  Rel(lb, svclb, "Port 80 d'un nœud", "TCP")
-  Rel(svclb, traefik, "Redirige vers le Service Traefik", "TCP")
-  Rel(traefik, api, "Host pulse.localhost : règle d'Ingress vers le Service pulse-api", "HTTP")
-  Rel(api, redis, "redis résolu par CoreDNS en 10.43.7.76, puis DNAT kube-proxy vers le pod", "TCP")
+  Curl->>LB: TCP 127.0.0.1:8080, NAT Docker vers le port 80 du LB
+  LB->>SVCLB: Port 80 d'un nœud
+  SVCLB->>TR: Redirige vers le Service Traefik
+  TR->>API: Host pulse.localhost, règle d'Ingress vers le Service pulse-api
+  API->>DNS: Qui est redis ?
+  DNS-->>API: 10.43.7.76 (ClusterIP)
+  API->>R: Connexion à 10.43.7.76:6379, réécrite par kube-proxy (DNAT) vers 10.42.2.3:6379
+  R-->>API: Valeur du compteur
+  API-->>Curl: JSON avec le nom du pod et le compteur
 ```
 
 ## Le réseau du cluster
