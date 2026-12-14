@@ -1,0 +1,8 @@
+# Exclu du contexte de build : jamais envoyé au daemon Docker
+.venv/
+__pycache__/
+*.pyc
+.ruff_cache/
+.python-version
+Dockerfile
+.dockerignore
