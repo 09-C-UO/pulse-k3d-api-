@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/part-of: pulse
+spec:
+  replicas: 1
+  selector:
+    matchLabels: # How the Deployment knows its pods
+      app.kubernetes.io/name: redis
+  template: # Pod template (a Pod without apiVersion/kind)
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis
+        app.kubernetes.io/part-of: pulse
+    spec:
+      containers:
+        - name: redis
+          image: redis:8-alpine
+          ports:
+            - containerPort: 6379
+              name: redis
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis # becomes the DNS name: redis.pulse.svc.cluster.local
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/part-of: pulse
+spec:
+  type: ClusterIP
+  selector: # same label as the Deployment's matchLabels
+    app.kubernetes.io/name: redis
+  ports:
+    - port: 6379 # port of the Service (ClusterIP)
+      targetPort: redis # named port of the container (6379)
