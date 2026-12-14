@@ -37,6 +37,8 @@ Pulse est un monitoring d'uptime découpé en services. Chaque étape ajoute un 
 
 ## Étape 7 : sécurité
 - [ ] NetworkPolicy, ServiceAccount, RBAC
+- [ ] Authentification de l'API (clé d'API ou token via `Depends`) et propriétaire par cible : obligatoire avant toute exposition hors localhost
+- [ ] Protection SSRF du checker : refuser les cibles qui résolvent vers des IP privées, loopback ou link-local (169.254.169.254), y compris après redirection
 
 ## Étape 8 : packaging
 - [ ] Kustomize (overlays dev et prod), puis chart Helm
